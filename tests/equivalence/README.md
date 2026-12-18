@@ -1395,10 +1395,30 @@ rest from Wine; `NativeImage::bind_real_imports`), and the exe's own C++
 initializers run. The main frame and the document are made by their MFC
 CreateObject functions. CFile and CArchive are MFC's own. The view, the
 renderer and its window are zeroed fakes; the selection menu, the debug log,
-the viewport request and the dirty-rectangle queue are stubbed, and the
-move with redraw is redirected to the move alone. The script copies the
-install's data folders and the world into a new scratch root and runs the
-round trip two times; the two saves must be the same.
+the viewport request, the dirty-rectangle queue, the event bar's panes and
+the main window's title are stubbed, and the move with redraw is redirected
+to the move alone. The script copies the install's data folders, its voice
+files and the world into a new scratch root and runs the round trip two
+times; the two saves must be the same.
+
+Two of those stubs and the voice files are what a run needs once a creature
+is born or deleted in it. A birth adds the creature to the event bar, and
+`CEventBar::RefreshObjectDisplayPanes` @004166c0 then sets a pane's text in
+a bar without a window, a page fault in MFC. The new creature also loads its
+voice file from the main directory, and the original throws when the file is
+not there. `UpdateMainWindowTitleForSelectedCreature` @00422720 sets the
+title of a frame without a window, and MFC throws; when the selected
+creature was deleted, that throw left `DeleteObjectAndPurgeRuntimeReferences`
+@0040e9f0 before it purged the references and deleted the creature, and the
+run went on with the creature still registered.
+
+A long run keeps every killed object. `kill`
+(`Object::InitializeRuntimeState`) only moves an object out of the world;
+the original deletes those objects when it saves
+(`SFCDoc::OnSaveDocument` @00430f10, before `Serialize`), and in the game the
+autosave does that every few minutes. Both sides of this test save with
+`Serialize` alone and the native side has no autosave, so the killed objects
+stay in the registry.
 
 LC side: the game itself, because LC's world archive is MFC's CArchive. A
 build with `LC_NATIVE_MODE` (c1-lab profile `librecreatures-native`) runs
@@ -1428,6 +1448,57 @@ heap layout, so a longer run cannot be compared. On `neorender` a speech
 bubble changes the save (shared balloon image, 0c0207e); use a `main` build
 for runs that make bubbles. The tracer used here needs openc2e's `Bubble`
 class registered.
+
+### Long unattended runs (`C1_HEADLESS_*`)
+
+The same hook runs a world for hundreds of thousands of ticks with no window
+when these variables are set; each is off when unset, and none changes the
+game outside the hook (the full list is in the comment above
+`C1WindowsDocument::round_trip_world_for_test`):
+
+- `C1_HEADLESS_SEED=<n>`: the random seed in place of 1.
+- `C1_HEADLESS_REPAIR=1`: run the load repair (`repair_world_data`) as an
+  ordinary open does.
+- `C1_HEADLESS_SWEEP=<ticks>`: every `<ticks>` ticks free the objects that
+  `kill` parked, as a save does before it writes (the original frees them
+  only in `SFCDoc::OnSaveDocument` @00430f10, and a long run fills up
+  without it); the wall-clock autosave is then off.
+  `C1_HEADLESS_SNAP=<prefix>` writes `<prefix><tick>.sfc` after each sweep.
+- `C1_HEADLESS_EVENTS=<file>`: one line per birth, life stage change, death,
+  pregnancy, laid egg and removal, with its tick. `C1_HEADLESS_SUM=<period>`
+  adds, every `<period>` ticks, a line per creature (age, a hash of its 256
+  chemicals, down foot position) and a line with the count and an
+  order-independent hash of the other objects (classifier, movement bounds,
+  object variables, timer, bounds). `C1_HEADLESS_OBJDUMP=<from>:<to>` lists
+  the hashed fields per object on those ticks; speech bubble bounds stay out
+  of the hash unless `C1_HEADLESS_OBJ_BUBBLES` is set.
+- `C1_HEADLESS_SCRIPT=<file>`: lines `<tick>[+<period>] <caos>`, each run
+  before that tick as the CAOS console runs a line (a Duplicate Script
+  question is answered Yes), with its output in the event file. In place of
+  CAOS a line can be `hand <x> <y>` (the hand's world position),
+  `type <text>` (typed characters, one taken per tick, `\n` for Enter, as
+  `SFCView::OnCharQueueTextInput` @00437270 queues them), or
+  `export <path>` / `import <path>` (those menu commands on the selected
+  creature, with the file dialog answered by the path).
+- `C1_HEADLESS_HAND="<x> <y>"`: the hand's world position from the start.
+  While the hand is set, the viewport the game logic reads (sounds, speech
+  bubble placement, an object being on screen) is 640 x 480 with the hand at
+  its top left corner, whatever the window shows.
+- `C1_HEADLESS_PIN=1`: the dendrite migration test, which compares neuron
+  addresses as the original does, takes each neuron's address as 16 times
+  its index in its lobe, and the idle
+  measure of the infection rate reads 0. The original's behaviour depends on
+  the addresses of its heap blocks (row 5) and on the machine's speed; a
+  native-side runner that gives the original the same fixed addresses can
+  then be compared with LibreCreatures tick for tick.
+- A page fault in the game's own code writes its address and the return
+  addresses on the stack to `<out>.crash.txt` and ends the process with
+  code 99.
+
+With a native-side runner that drives the original's tick loop the same way
+(same seed, script and pinned addresses), the creature and object hash lines
+of the two engines can be compared tick by tick, and the first tick where
+they differ points at a port difference.
 
 ### The load: where each field goes (`run_world.sh --dump`)
 
