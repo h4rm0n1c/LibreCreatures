@@ -223,6 +223,9 @@ added), or `Fix (bug N)` in the kits (that kit's `ORIGINAL.md`).
 - The hand lets go of an object or creature that a script moves with
   `mcrt` while it is carried, instead of freezing.  What `mcrt` takes from
   the hand or off a vehicle is drawn on its own plane again.  (row 111)
+- The game window no longer takes files dropped on it.  The original opened
+  any dropped file as a world: anything else crashed it, and a world was
+  saved over the one being played.  (row 115)
 - A held object hangs in the hand's grip, centred between the fingers
   and the thumb, not off to one side; it drops where it is drawn.  From
   LibreC2e, by Jeff Dehut.  (row 91)
@@ -423,6 +426,8 @@ are fixed.
 - **Smooth motion:** the world is drawn every frame and the hand moves
   with the mouse; the world tick stays at 90 ms and is drawn one tick
   behind.  The camera's moves are eased on real time.
+- **View > Keep display awake** (off by default): the display stays on and
+  the screen saver does not start while the game is open.
 - **World speed:** 1x, 2x, 5x and 10x.  The world clock, ages and timers
   run that much faster.
 - **Developer view > Show rooms:** room outlines, with room numbers on
@@ -444,6 +449,7 @@ In `HKCU\Software\Gameware Development\Creatures 1\1.0`.  CE ignores them.
 | `SmoothMotion` | neorender | View > Smooth motion. |
 | `WorldSpeed` | neorender | View > World speed. |
 | `ShowRooms` | neorender | View > Developer view > Show rooms. |
+| `KeepDisplayAwake` | neorender | View > Keep display awake. |
 | `Renderer` | neorender | `gdi` for the 8-bit GDI drawing. |
 
 ## For developers
