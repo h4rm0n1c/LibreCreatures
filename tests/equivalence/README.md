@@ -1139,7 +1139,7 @@ First run (2026-11-09):
 - Controls: the display name and genome moniker swapped make every case
   differ; the age at 0x83c makes 1,560 of 2,000 differ.
 
-## The status bar: `CEventBar::UpdateStatusPanes` @004168b0 (CE 10.3)
+## The status bar: `CEventBar::UpdateStatusPanes` @004168b0, `DefWindowProc` @00416b80, `RefreshObjectDisplayPanes` @004166c0 (CE 10.3)
 
     WINEPREFIX=<throwaway prefix> tests/equivalence/run_status_bar.sh \
         <CE 10.3 Creatures.exe> <cases> <build-dir> <install-dir>
@@ -1170,6 +1170,46 @@ minute; 11,779 with ten hours or more).
   dead creatures ("DEATH" where the original shows "Life Force: 0%"); with
   only L55 fixed, the 5,316 one-digit minutes ("0h:7m" where the original
   shows "0h:07m").
+
+The pane layout runs next, with the same number of cases. CStatusBar sends
+the panes' right edges with SB_SETPARTS straight to `DefWindowProc`, which
+CEventBar overrides (vtable slot 73; the inventory lists the function as
+`CEventBar::WindowProc`): it takes the room of the hidden panes away and
+pulls the panes back inside the window. `GetPaneInfo`, the window's style,
+client rectangle, parent and the size grip's width are stubs both sides
+share; the message and the edges that reach the default procedure must be
+the same. The test covers the rule, not that the game calls it: which
+function the control bar calls is MFC's, and the lab shows it (L86).
+
+First run (2026-12-24): 20,000 layouts (15,484 with a hidden pane, 10,189
+longer than the window; 2,677 messages passed on unchanged).
+- LC native and LC as shipped: 0 differing cases.
+- Before L86: 1,092 cases differ, all with a pane of negative width, which
+  the original leaves alone and LC took into the shrinking. The game never sets one.
+
+The whole refresh runs last, again with the same number of cases:
+`CEventBar::RefreshObjectDisplayPanes`. It gives each object of the event
+list a pane, from pane 10 to the left, with the text for a dead creature, a
+living one or an egg; hides the event panes that are left; shows the life
+force pane only with a creature selected; fills the three right-hand panes
+and redraws the bar with an erase. Here the pane recorders keep what they
+are given. LC sets a pane's width and its style in two calls where the
+original uses one, so changes of one pane in a row count as one, with the
+values of the last. The changes, the texts, the redraw and their order must
+match, and so must all the panes at the end. `update_object_display_panes`,
+which LC runs after a world update (L90), must do the same from the same
+panes, without the redraw. The objects are blocks with the original's
+classifier and death state; how LC reads those two from its own objects is
+not under test, and neither is what MFC and the control paint.
+
+First run (2026-12-24): 20,000 refreshes (1,865 with an empty event list,
+1,791 with a full one; 6,649 without a creature selected; 25,114 births,
+24,783 deaths, 49,836 eggs).
+- LC native and LC as shipped: 0 differing cases.
+- Five wrong versions of LC, 2,000 cases each: birth and death swapped,
+  1,639 differ; an event pane keeps its old style, 1,825; pane 1 not
+  hidden, 1,805; the life force pane hidden the other way, 2,000; no redraw
+  at the end, 2,000.
 
 ## The runtime reset: `Creature::InitializeRuntimeState` @00408520 (CE 10.3)
 

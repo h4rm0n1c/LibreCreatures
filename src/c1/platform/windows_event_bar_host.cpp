@@ -16,6 +16,10 @@ void C1EventBar::refresh_object_display_panes( creatures1::ui::EventBarStatusApi
     event_bar_.refresh_object_display_panes(status, policy);
 }
 
+void C1EventBar::update_object_display_panes( creatures1::ui::EventBarStatusApi& status, const creatures1::ui::EventBarObjectPolicyApi& policy) {
+    event_bar_.update_object_display_panes(status, policy);
+}
+
 void C1EventBar::add_object(creatures1::objects::Object* object, creatures1::ui::EventBarObjectPolicyApi& policy) {
     event_bar_.add_object(object, policy);
 }
@@ -65,11 +69,13 @@ void C1EventBar::def_window_proc(std::uint32_t message, std::uintptr_t pane_coun
         static_cast<LPARAM>(pane_right_edges));
 }
 
-LRESULT C1EventBar::WindowProc(UINT message, WPARAM w_param, LPARAM l_param) {
-    // CEventBar overrides SB_SETPARTS (0x0404) to redistribute disabled
-    // and spring panes before USER32 lays them out.  Keep that policy in
-    // the clean EventBar class while the adapter supplies CStatusBar's
-    // actual panes and default procedure.
+LRESULT C1EventBar::DefWindowProc(UINT message, WPARAM w_param, LPARAM l_param) {
+    // CEventBar @00416b80 overrides DefWindowProc (vtable slot 73), not
+    // WindowProc: CStatusBar hands SB_SETPARTS (0x0404) straight to
+    // DefWindowProc, so a WindowProc override never sees it.  The original
+    // redistributes the disabled and spring panes there before the control
+    // lays them out.  Keep that policy in the clean EventBar class while the
+    // adapter supplies CStatusBar's actual panes and default procedure.
     if (message == 0x0404 && l_param != 0) {
         deferred_result_ = 0;
         event_bar_.window_proc(
@@ -77,7 +83,7 @@ LRESULT C1EventBar::WindowProc(UINT message, WPARAM w_param, LPARAM l_param) {
             reinterpret_cast<std::int32_t*>(l_param));
         return deferred_result_;
     }
-    return CStatusBar::WindowProc(message, w_param, l_param);
+    return CStatusBar::DefWindowProc(message, w_param, l_param);
 }
 
 C1EventBarStatusAdapter::C1EventBarStatusAdapter(C1EventBar& event_bar, const C1WindowsDocument& document) : event_bar_(event_bar), document_(document) {}
@@ -104,8 +110,15 @@ creatures1::ui::StatusBarTextMetrics C1EventBarStatusAdapter::measure_text( std:
     if (device_context == nullptr) {
         return {};
     }
+    // UpdateStatusPanes @004168b0 and RefreshObjectDisplayPanes @004166c0
+    // measure with the status bar's own font selected (WM_GETFONT).  A window
+    // DC starts with the system font, which is not the one the bar draws with.
+    CFont* const previous_font = device_context->SelectObject(event_bar.GetFont());
     const CStringA value(std::string(text).c_str());
     const CSize extent = device_context->GetTextExtent(value);
+    if (previous_font != nullptr) {
+        device_context->SelectObject(previous_font);
+    }
     event_bar.ReleaseDC(device_context);
     return {extent.cx};
 }
@@ -146,7 +159,8 @@ void C1EventBarStatusAdapter::set_pane_disabled(std::uint32_t pane_index, bool d
 }
 
 void C1EventBarStatusAdapter::invalidate_status_bar() {
-    event_bar_.Invalidate(FALSE);
+    // RefreshObjectDisplayPanes @004166c0: InvalidateRect(window, null, TRUE).
+    event_bar_.Invalidate(TRUE);
 }
 
 bool C1EventBarStatusAdapter::selected_creature_exists() const {
