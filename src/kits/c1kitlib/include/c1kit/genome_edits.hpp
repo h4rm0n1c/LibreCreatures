@@ -29,6 +29,12 @@ constexpr std::uint8_t kChemicalLastReinforcer = 55;  // Reward .. Punishment Ec
 constexpr std::uint8_t kChemicalAgeing = 56;
 constexpr std::uint8_t kChemicalGlucose = 58;
 constexpr std::uint8_t kChemicalGlycogen = 59;
+constexpr std::uint8_t kChemicalHexokinase = 61;  // burns Glucose
+constexpr std::uint8_t kChemicalOestrogen = 63;
+constexpr std::uint8_t kChemicalAdrenaline = 69;
+constexpr std::uint8_t kChemicalCoughMedicine = 103;
+constexpr std::uint8_t kChemicalHistamineA = 232;  // sneezing
+constexpr std::uint8_t kChemicalHistamineB = 233;  // coughing
 constexpr std::uint8_t kChemicalFirstAntibody = 240;
 
 // The whole genome back as a file: each gene's header and payload, then
@@ -193,12 +199,165 @@ inline int harden_newborns(std::vector<Gene>& genes) {
     return changed;
 }
 
+// "Cough medicine works on coughs, not just sneezes".  In every stock norn
+// Cough Medicine removes Histamine A, which makes a norn sneeze, and nothing
+// removes Histamine B, which makes it cough.  That reaction stays, and a
+// copy of it that takes Histamine B goes right behind it.  The copy's number
+// is one that no stock norn's reaction has (theirs end at 63): where two
+// genomes are crossed, the game goes on in the other parent at the gene of
+// the same number, which must not be a different one.
+inline int repair_cough_medicine(std::vector<Gene>& genes) {
+    constexpr std::uint8_t kFirstNewReaction = 64;
+    bool used[256] = {};
+    std::size_t stock = genes.size();
+    std::size_t histamine = 0;
+    for (std::size_t i = 0; i < genes.size(); ++i) {
+        if (!is_reaction(genes[i])) {
+            continue;
+        }
+        used[genes[i].id] = true;
+        const std::vector<std::uint8_t>& p = genes[i].payload;
+        for (const std::size_t medicine : {std::size_t{1}, std::size_t{3}}) {
+            const std::size_t other = 4 - medicine;
+            if (p[medicine] != kChemicalCoughMedicine || p[medicine - 1] == 0 ||
+                p[other - 1] == 0) {
+                continue;
+            }
+            if (p[other] == kChemicalHistamineB) {
+                return 0;  // it cures coughs already
+            }
+            if (p[other] == kChemicalHistamineA && stock == genes.size()) {
+                stock = i;
+                histamine = other;
+            }
+        }
+    }
+    if (stock == genes.size()) {
+        return 0;
+    }
+    Gene cough = genes[stock];
+    cough.payload[histamine] = kChemicalHistamineB;
+    cough.id = kFirstNewReaction;
+    while (used[cough.id] && cough.id != kFirstNewReaction - 1) {
+        ++cough.id;
+    }
+    genes.insert(genes.begin() + static_cast<std::ptrdiff_t>(stock) + 1, cough);
+    return 1;
+}
+
+// "Old females become infertile".  The last emitter on a female's
+// fertility locus (tissue 2, locus 0) switches on in old age to slow her
+// Oestrogen down, so that she no longer becomes fertile (NORN.GNO, the
+// makers' notes on the genes, says so), but it names chemical 0 and does
+// nothing.  The emitter of her youth has the same locus and makes
+// Oestrogen; with the chemical named, this one takes its place.
+inline int repair_old_age_oestrogen(std::vector<Gene>& genes) {
+    constexpr std::uint8_t kOldAgeStage = 5;
+    int changed = 0;
+    for (Gene& gene : genes) {
+        if (is_emitter(gene) && gene.switch_on_stage == kOldAgeStage &&
+            (gene.flags & kGeneFemaleOnly) != 0 && gene.payload[0] == 1 &&
+            gene.payload[1] == 2 && gene.payload[2] == 0 && gene.payload[3] == 0) {
+            gene.payload[3] = kChemicalOestrogen;
+            ++changed;
+        }
+    }
+    return changed;
+}
+
+// An emitter with this flag gives its whole amount; one without it gives
+// amount * (source - threshold) / 256, rounded down.
+constexpr std::uint8_t kEmitterFixedAmount = 2;
+
+// "Boredom raises adrenaline".  In the stock norns the drive emitters of
+// pain, hunger, loneliness, crowdedness and fear give a fixed amount of
+// Adrenaline.  Boredom's (creature tissue 5, locus 10) lacks the flag, and
+// with its threshold of 232 and amount of 7 it always rounds to 0.
+inline int repair_boredom_adrenaline(std::vector<Gene>& genes) {
+    int changed = 0;
+    for (Gene& gene : genes) {
+        if (is_emitter(gene) && gene.payload[0] == 1 && gene.payload[1] == 5 &&
+            gene.payload[2] == 10 && gene.payload[3] == kChemicalAdrenaline &&
+            (gene.payload[7] & kEmitterFixedAmount) == 0) {
+            gene.payload[7] |= kEmitterFixedAmount;
+            ++changed;
+        }
+    }
+    return changed;
+}
+
+// "Exercise burns glucose".  The emitter from a creature's effort (creature
+// tissue 0, locus 0, a small count of moving body parts) to Hexokinase gives
+// amount 1 without the fixed flag, which always rounds to 0, so exercise
+// costs nothing.  The reaction that burns Glucose needs 2 of it at once, so
+// 2, fixed, is the smallest amount that works.  `mild` gives it half as
+// often, which is on average the 1 the gene names.
+enum class ExerciseCost : std::uint8_t { original, mild, normal };
+
+inline int set_exercise_cost(std::vector<Gene>& genes, ExerciseCost cost) {
+    if (cost == ExerciseCost::original) {
+        return 0;
+    }
+    int changed = 0;
+    for (Gene& gene : genes) {
+        std::vector<std::uint8_t>& p = gene.payload;
+        if (!is_emitter(gene) || p[0] != 1 || p[1] != 0 || p[2] != 0 ||
+            p[3] != kChemicalHexokinase || (p[7] & kEmitterFixedAmount) != 0) {
+            continue;
+        }
+        if (cost == ExerciseCost::mild) {
+            p[5] = static_cast<std::uint8_t>(p[5] > 127 ? 255 : p[5] * 2);
+        }
+        p[6] = 2;
+        p[7] |= kEmitterFixedAmount;
+        ++changed;
+    }
+    return changed;
+}
+
+// "Stress hastens old age".  From adolescence the stock norns have a
+// reaction that takes 1 Adrenaline and nothing else.  The makers' notes on
+// the genes (NORN.GNO) say that Adrenaline slowly uses up the Ageing chemical
+// too and so hastens old age.  At the gene's own amount and rate that would
+// make a norn old within 10,000 ticks.  It takes 1 Ageing for 16 Adrenaline
+// here, which spares a content norn, and the rate sets how fast: measured
+// over 45,000 ticks, a stressed norn aged about a fifth faster at 120
+// (`mild`) and about half as fast again at 112 (`normal`).
+enum class StressAgeing : std::uint8_t { original, mild, normal };
+
+inline int set_stress_ageing(std::vector<Gene>& genes, StressAgeing ageing) {
+    constexpr std::uint8_t kAdrenalineForOneAgeing = 16;
+    if (ageing == StressAgeing::original) {
+        return 0;
+    }
+    int changed = 0;
+    for (Gene& gene : genes) {
+        if (!is_reaction(gene)) {
+            continue;
+        }
+        std::vector<std::uint8_t>& p = gene.payload;
+        if (p[1] == kChemicalAdrenaline && p[0] != 0 && p[3] == 0 && p[5] == 0 && p[7] == 0) {
+            p[0] = kAdrenalineForOneAgeing;
+            p[2] = 1;
+            p[3] = kChemicalAgeing;
+            p[8] = ageing == StressAgeing::mild ? 120 : 112;  // a higher number is slower
+            ++changed;
+        }
+    }
+    return changed;
+}
+
 // What the Designer applies, as switches.
 struct DesignerChoices {
     bool eat_better = false;
     bool no_old_age_death = false;
     bool lock_learning = false;
     bool hardier_babies = false;
+    bool repair_medicine = false;
+    bool infertile_old_females = false;
+    bool boredom_adrenaline = false;
+    ExerciseCost exercise = ExerciseCost::original;
+    StressAgeing stress = StressAgeing::original;
 };
 
 // Applies the chosen edits to a genome file; false, and the bytes
@@ -224,6 +383,21 @@ inline bool apply_designer_choices(std::vector<std::uint8_t>& genome,
     }
     if (choices.hardier_babies) {
         note("newborn genes hardened:", harden_newborns(genes));
+    }
+    if (choices.repair_medicine) {
+        note("cough medicine genes added:", repair_cough_medicine(genes));
+    }
+    if (choices.infertile_old_females) {
+        note("old age genes repaired:", repair_old_age_oestrogen(genes));
+    }
+    if (choices.boredom_adrenaline) {
+        note("boredom genes repaired:", repair_boredom_adrenaline(genes));
+    }
+    if (choices.exercise != ExerciseCost::original) {
+        note("exercise genes changed:", set_exercise_cost(genes, choices.exercise));
+    }
+    if (choices.stress != StressAgeing::original) {
+        note("stress genes changed:", set_stress_ageing(genes, choices.stress));
     }
     genome = write_genome(genes);
     if (summary != nullptr) {

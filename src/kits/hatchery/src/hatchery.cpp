@@ -526,9 +526,14 @@ constexpr const TCHAR* kGeneticsNames[] = {
     _T("No death from old age"),
     _T("Lock learning genes against mutation"),
     _T("Hardier babies: more birth reserves and immunity to every antigen"),
+    _T("Fix: cough medicine works on coughs, not just sneezes"),
+    _T("Fix: old females become infertile"),
+    _T("Fix: boredom raises adrenaline, 7 every 25 updates"),
 };
 constexpr const char* kGeneticsSettings[] = {"Designer Eat Better", "Designer No Old Age",
-                                             "Designer Lock Learning", "Designer Hardier"};
+                                             "Designer Lock Learning", "Designer Hardier",
+                                             "Designer Cough Medicine", "Designer Infertile Old",
+                                             "Designer Boredom Adrenaline"};
 
 } // namespace
 
@@ -540,7 +545,12 @@ BEGIN_MESSAGE_MAP(DesignerPage, c1kitshell::LayoutPage)
     ON_BN_CLICKED(kControlDesignNoOldAge, &DesignerPage::OnChoiceChanged)
     ON_BN_CLICKED(kControlDesignLockLearning, &DesignerPage::OnChoiceChanged)
     ON_BN_CLICKED(kControlDesignHardier, &DesignerPage::OnChoiceChanged)
+    ON_BN_CLICKED(kControlDesignCoughMedicine, &DesignerPage::OnChoiceChanged)
+    ON_BN_CLICKED(kControlDesignInfertileOld, &DesignerPage::OnChoiceChanged)
+    ON_BN_CLICKED(kControlDesignBoredom, &DesignerPage::OnChoiceChanged)
     ON_CBN_SELCHANGE(kControlDesignSex, &DesignerPage::OnChoiceChanged)
+    ON_CBN_SELCHANGE(kControlDesignExercise, &DesignerPage::OnChoiceChanged)
+    ON_CBN_SELCHANGE(kControlDesignStress, &DesignerPage::OnChoiceChanged)
     ON_WM_HSCROLL()
     ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
@@ -573,10 +583,23 @@ void DesignerPage::create_controls() {
     make(randomise_, _T("BUTTON"), _T("Randomise"), BS_PUSHBUTTON | WS_TABSTOP,
          kControlDesignRandomise);
     make(swatch_, _T("STATIC"), _T(""), SS_LEFT | WS_BORDER, kControlDesignSwatch);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kGeneticsChoices; ++i) {
         make(genetics_[i], _T("BUTTON"), kGeneticsNames[i], BS_AUTOCHECKBOX | WS_TABSTOP,
              kControlDesignEatBetter + i);
     }
+    make(exercise_label_, _T("STATIC"),
+         _T("Exercise makes hexokinase to burn glucose, as originally planned"), SS_LEFT, 0);
+    make(exercise_, _T("COMBOBOX"), _T(""), CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+         kControlDesignExercise);
+    exercise_.AddString(_T("Original: no effect"));
+    exercise_.AddString(_T("A little: 2 every 34 updates"));
+    exercise_.AddString(_T("More: 2 every 17 updates"));
+    make(stress_label_, _T("STATIC"), _T("Stress hastens old age, as originally planned"), SS_LEFT, 0);
+    make(stress_, _T("COMBOBOX"), _T(""), CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+         kControlDesignStress);
+    stress_.AddString(_T("Original: no effect"));
+    stress_.AddString(_T("A little: about 20% faster ageing"));
+    stress_.AddString(_T("More: about 50% faster ageing"));
     make(make_egg_, _T("BUTTON"), _T("Make this egg"), BS_DEFPUSHBUTTON | WS_TABSTOP,
          kControlDesignMakeEgg);
     make(status_, _T("STATIC"), _T(""), SS_LEFT | SS_NOPREFIX | SS_EDITCONTROL,
@@ -607,10 +630,15 @@ void DesignerPage::layout(int width, int height) {
     }
     place(swatch_, slider_left + slider_width + kMargin, y, swatch_size, swatch_size);
     y += kSliders * (line - 2) + kMargin;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kGeneticsChoices; ++i) {
         place(genetics_[i], kMargin, y, width - 2 * kMargin, line - 4);
         y += line - 4;
     }
+    place(exercise_label_, kMargin, y + 4, kListLeft - kMargin, text_height());
+    place(exercise_, kListLeft, y, kListWidth, line * 8);
+    y += line;
+    place(stress_label_, kMargin, y + 4, kListLeft - kMargin, text_height());
+    place(stress_, kListLeft, y, kListWidth, line * 8);
     const int buttons = height - kMargin - button_height();
     // Two lines: what was made, and what was changed in its genome.
     place(status_, kMargin, buttons - 2 * text_height() - 8, width - 2 * kMargin,
@@ -625,13 +653,14 @@ CSize DesignerPage::smallest_size(CWnd& shown) const {
     const int text = measure_text_height(shown);
     const int line = button_height(text);
     const int controls = kMargin + kFaceRows + kMargin + line + 2 + kSliders * (line - 2) +
-                         kMargin + 4 * (line - 4);
+                         kMargin + kGeneticsChoices * (line - 4) + 2 * line;
     const int below = kMargin + 2 * text + 8 + line + kMargin;
 
     const c1kit::ParentSet parents = sheet_.available_parents();
     const int most = static_cast<int>((std::max)(parents.mums.size(), parents.dads.size()));
     int width = (std::max)(kRandomiseLeft + kRandomiseWidth,
                            kFaceLabelWidth + most * (kFaceTileWidth + kFaceGap) - kFaceGap);
+    width = (std::max)(width, kListLeft + kListWidth - kMargin);
     CClientDC dc(&shown);
     CFont* previous_font = dc.SelectObject(shown.GetFont());
     const int box = GetSystemMetrics(SM_CXMENUCHECK) + 8;  // the check box and its gap
@@ -656,11 +685,13 @@ void DesignerPage::load_settings() {
     picked_[0] = parent_or_first(0, static_cast<int>((std::min)(read("Designer Mother", 0), 8u)) + 1);
     picked_[1] = parent_or_first(1, static_cast<int>((std::min)(read("Designer Father", 0), 8u)) + 1);
     sex_.SetCurSel(static_cast<int>((std::min)(read("Designer Sex", 0), 2u)));
+    exercise_.SetCurSel(static_cast<int>((std::min)(read("Designer Exercise", 0), 2u)));
+    stress_.SetCurSel(static_cast<int>((std::min)(read("Designer Stress", 0), 2u)));
     colour_.SetCheck(read("Designer Colour", 0) != 0 ? BST_CHECKED : BST_UNCHECKED);
     for (int i = 0; i < kSliders; ++i) {
         sliders_[i].SetPos(static_cast<int>((std::min)(read(kSliderSettings[i], 0x80), 255u)));
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kGeneticsChoices; ++i) {
         genetics_[i].SetCheck(read(kGeneticsSettings[i], 0) != 0 ? BST_CHECKED : BST_UNCHECKED);
     }
     static_cast<void>(value);
@@ -674,11 +705,13 @@ void DesignerPage::save_settings() {
     registry->write_dword("Designer Mother", static_cast<std::uint32_t>(picked_[0] - 1));
     registry->write_dword("Designer Father", static_cast<std::uint32_t>(picked_[1] - 1));
     registry->write_dword("Designer Sex", static_cast<std::uint32_t>(sex_.GetCurSel()));
+    registry->write_dword("Designer Exercise", static_cast<std::uint32_t>(exercise_.GetCurSel()));
+    registry->write_dword("Designer Stress", static_cast<std::uint32_t>(stress_.GetCurSel()));
     registry->write_dword("Designer Colour", colour_.GetCheck() == BST_CHECKED ? 1 : 0);
     for (int i = 0; i < kSliders; ++i) {
         registry->write_dword(kSliderSettings[i], static_cast<std::uint32_t>(sliders_[i].GetPos()));
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kGeneticsChoices; ++i) {
         registry->write_dword(kGeneticsSettings[i], genetics_[i].GetCheck() == BST_CHECKED ? 1 : 0);
     }
 }
@@ -699,6 +732,11 @@ c1kit::DesignerChoices DesignerPage::choices() const {
     choices.no_old_age_death = genetics_[1].GetCheck() == BST_CHECKED;
     choices.lock_learning = genetics_[2].GetCheck() == BST_CHECKED;
     choices.hardier_babies = genetics_[3].GetCheck() == BST_CHECKED;
+    choices.repair_medicine = genetics_[4].GetCheck() == BST_CHECKED;
+    choices.infertile_old_females = genetics_[5].GetCheck() == BST_CHECKED;
+    choices.boredom_adrenaline = genetics_[6].GetCheck() == BST_CHECKED;
+    choices.exercise = static_cast<c1kit::ExerciseCost>((std::max)(exercise_.GetCurSel(), 0));
+    choices.stress = static_cast<c1kit::StressAgeing>((std::max)(stress_.GetCurSel(), 0));
     return choices;
 }
 

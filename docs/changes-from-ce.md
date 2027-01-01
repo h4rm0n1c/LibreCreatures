@@ -442,7 +442,13 @@ are fixed.
   egg crosses a random pair) and Make My Creatures Colourful.  The Designer
   shows each parent's face, drawn from its own genes, and offers every
   mum1-mum9 and dad1-dad9 in the Genetics folder (the 1996 kit only used
-  the six stock pairs); Scramble Eggs picks from them too.
+  the six stock pairs); Scramble Eggs picks from them too.  Three
+  of its switches correct slips of the stock norn genomes in the egg: cough
+  medicine cures coughing as well as sneezing (the stock gene cures only
+  sneezing), old females are no longer fertile, and boredom raises
+  adrenaline.  A list sets whether exercise burns glucose; in the stock
+  genomes it does not.  Another sets whether adrenaline uses up a little of
+  a norn's ageing chemical, so that stress hastens old age.
 - **Owner's Kit:** the register and albums are saved as they change; the
   tabs fit; errors name the file.  (9 fixes)
 - **Health Kit and Breeder's Kit:** shop stock is saved at once; "no
